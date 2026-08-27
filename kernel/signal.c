@@ -1359,7 +1359,19 @@ bool signal_should_restart_syscall(void) {
         return false;
     }
     int sig = best->info.sig;
-    if (signal_action(sighand, sig) != SIGNAL_CALL_HANDLER) {
+    int action = signal_action(sighand, sig);
+    // Linux restarts a syscall a stop signal interrupted: the task parks in the
+    // group stop and re-enters the call when SIGCONT resumes it, which is why
+    // ^Z on a blocking read does not end the read. Without this the continue
+    // delivers -EINTR into the guest instead, and a program that reads a short
+    // return as end of input exits on being resumed -- an embedder that stops
+    // the whole guest to take a checkpoint ends every task that was sitting in
+    // a syscall, pid 1 included.
+    if (action == SIGNAL_STOP) {
+        unlock(&sighand->lock);
+        return true;
+    }
+    if (action != SIGNAL_CALL_HANDLER) {
         unlock(&sighand->lock);
         return false;
     }
